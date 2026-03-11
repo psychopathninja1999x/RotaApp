@@ -18,6 +18,10 @@ const MAPPING = {
   'paperplane.fill': 'send',
   'chevron.left.forwardslash.chevron.right': 'code',
   'chevron.right': 'chevron-right',
+  'ellipsis.circle': 'more-horiz',
+  'person.3.fill': 'groups',
+  'dollarsign.circle.fill': 'payments',
+  'person.circle.fill': 'person',
 } as IconMapping;
 
 /**

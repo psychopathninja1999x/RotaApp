@@ -1,98 +1,473 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Alert,
+  SectionList,
+  Pressable,
+  Text,
+  View,
+  StyleSheet,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
-import { Platform, StyleSheet } from 'react-native';
+import { router } from 'expo-router';
+import { MaterialIcons } from '@expo/vector-icons';
 
-import { HelloWave } from '@/components/hello-wave';
-import ParallaxScrollView from '@/components/parallax-scroll-view';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { Link } from 'expo-router';
+import { SideMenu } from '@/components/side-menu';
+import { SwipeToOpenMenu } from '@/components/swipe-to-open-menu';
+import { ProjectCard } from '@/components/project-card';
+import { CommentsModal } from '@/components/comments-modal';
+import { UploadProjectModal } from '@/components/upload-project-modal';
+import { useAuth } from '@/contexts/auth-context';
+import { signOut } from '@/lib/auth';
+import { subscribeToProjects, fetchProjectsOnce, type Project } from '@/lib/projects';
+import { scheduleProjectReminders, sendLocalNotification } from '@/lib/notifications';
+import { useSettings } from '@/contexts/settings-context';
+
+type ProjectSection = {
+  title: string;
+  data: Project[];
+};
+
+function initials(name: string): string {
+  return (name || 'U')
+    .split(' ')
+    .map((n) => n[0])
+    .slice(0, 2)
+    .join('')
+    .toUpperCase();
+}
+
+function parseEventDateString(eventDate: string): Date | null {
+  if (!eventDate) return null;
+  const direct = new Date(eventDate);
+  if (!Number.isNaN(direct.getTime())) return direct;
+  const match = eventDate.match(/^([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})$/);
+  if (!match) return null;
+  const [, monthName, dayStr, yearStr] = match;
+  const monthIndex = [
+    'january',
+    'february',
+    'march',
+    'april',
+    'may',
+    'june',
+    'july',
+    'august',
+    'september',
+    'october',
+    'november',
+    'december',
+  ].indexOf(monthName.toLowerCase());
+  if (monthIndex === -1) return null;
+  const y = Number(yearStr);
+  const d = Number(dayStr);
+  if (!y || !d) return null;
+  const parsed = new Date(y, monthIndex, d);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function getProjectDate(project: Project): Date | null {
+  if (project.eventDateKey && project.eventDateKey.length === 10) {
+    const [y, m, d] = project.eventDateKey.split('-').map(Number);
+    if (y && m && d) {
+      const parsed = new Date(y, m - 1, d);
+      if (!Number.isNaN(parsed.getTime())) return parsed;
+    }
+  }
+  return parseEventDateString(project.eventDate);
+}
 
 export default function HomeScreen() {
-  return (
-    <ParallaxScrollView
-      headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
-      headerImage={
-        <Image
-          source={require('@/assets/images/partial-react-logo.png')}
-          style={styles.reactLogo}
-        />
-      }>
-      <ThemedView style={styles.titleContainer}>
-        <ThemedText type="title">Welcome!</ThemedText>
-        <HelloWave />
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 1: Try it</ThemedText>
-        <ThemedText>
-          Edit <ThemedText type="defaultSemiBold">app/(tabs)/index.tsx</ThemedText> to see changes.
-          Press{' '}
-          <ThemedText type="defaultSemiBold">
-            {Platform.select({
-              ios: 'cmd + d',
-              android: 'cmd + m',
-              web: 'F12',
-            })}
-          </ThemedText>{' '}
-          to open developer tools.
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <Link href="/modal">
-          <Link.Trigger>
-            <ThemedText type="subtitle">Step 2: Explore</ThemedText>
-          </Link.Trigger>
-          <Link.Preview />
-          <Link.Menu>
-            <Link.MenuAction title="Action" icon="cube" onPress={() => alert('Action pressed')} />
-            <Link.MenuAction
-              title="Share"
-              icon="square.and.arrow.up"
-              onPress={() => alert('Share pressed')}
-            />
-            <Link.Menu title="More" icon="ellipsis">
-              <Link.MenuAction
-                title="Delete"
-                icon="trash"
-                destructive
-                onPress={() => alert('Delete pressed')}
-              />
-            </Link.Menu>
-          </Link.Menu>
-        </Link>
+  const { user, profilePhotoUrl } = useAuth();
+  const { notificationsEnabled, soundsEnabled, notificationSound } = useSettings();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [refreshing, setRefreshing] = useState(false);
+  const [commentsProjectId, setCommentsProjectId] = useState<string | null>(null);
+  const [commentsTitle, setCommentsTitle] = useState('');
+  const [uploadVisible, setUploadVisible] = useState(false);
 
-        <ThemedText>
-          {`Tap the Explore tab to learn more about what's included in this starter app.`}
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 3: Get a fresh start</ThemedText>
-        <ThemedText>
-          {`When you're ready, run `}
-          <ThemedText type="defaultSemiBold">npm run reset-project</ThemedText> to get a fresh{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> directory. This will move the current{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> to{' '}
-          <ThemedText type="defaultSemiBold">app-example</ThemedText>.
-        </ThemedText>
-      </ThemedView>
-    </ParallaxScrollView>
+  // Subscribe to live feed
+  useEffect(() => {
+    let first = true;
+    const unsub = subscribeToProjects((list) => {
+      if (!first) {
+        // Detect newly added projects and show a lightweight notification
+        if (notificationsEnabled) {
+          const existingIds = new Set(projects.map((p) => p.id));
+          const newOnes = list.filter((p) => !existingIds.has(p.id));
+          newOnes.forEach((p) => {
+            void sendLocalNotification('New Project Posted', p.title || 'New project', {
+              playSound: soundsEnabled,
+              sound: notificationSound === 'silent' ? null : notificationSound,
+            }).catch(() => {});
+          });
+        }
+      }
+      first = false;
+      setProjects(list);
+    });
+    return () => unsub?.();
+  }, [notificationsEnabled, soundsEnabled, notificationSound, projects]);
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      const fresh = await fetchProjectsOnce();
+      setProjects(fresh);
+    } catch (error) {
+      console.error('Failed to refresh projects', error);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleSignOut = () =>
+    Alert.alert('Sign Out', 'Are you sure you want to sign out?', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Sign Out', style: 'destructive', onPress: signOut },
+    ]);
+
+  const today = useMemo(() => {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }, []);
+
+  const { upcomingProjects, pastProjects, sections } = useMemo(() => {
+    const upcoming: { project: Project; date: Date | null }[] = [];
+    const past: { project: Project; date: Date | null }[] = [];
+
+    for (const project of projects) {
+      const date = getProjectDate(project);
+      if (date && date < today) {
+        past.push({ project, date });
+      } else {
+        upcoming.push({ project, date });
+      }
+    }
+
+    // Sort upcoming by date ascending (earlier first), undated last
+    upcoming.sort((a, b) => {
+      if (!a.date && !b.date) return 0;
+      if (!a.date) return 1;
+      if (!b.date) return -1;
+      return a.date.getTime() - b.date.getTime();
+    });
+
+    // Sort past by date descending (most recent first)
+    past.sort((a, b) => {
+      if (!a.date && !b.date) return 0;
+      if (!a.date) return 1;
+      if (!b.date) return -1;
+      return b.date.getTime() - a.date.getTime();
+    });
+
+    const upcomingProjectsOnly = upcoming.map((x) => x.project);
+    const pastProjectsOnly = past.map((x) => x.project);
+
+    const s: ProjectSection[] = [];
+    if (upcomingProjectsOnly.length > 0) {
+      s.push({ title: 'Upcoming Projects', data: upcomingProjectsOnly });
+    }
+    if (pastProjectsOnly.length > 0) {
+      s.push({ title: 'Completed Projects', data: pastProjectsOnly });
+    }
+
+    return {
+      upcomingProjects: upcomingProjectsOnly,
+      pastProjects: pastProjectsOnly,
+      sections: s,
+    };
+  }, [projects, today]);
+
+  // Whenever the projects list changes, refresh scheduled reminders.
+  useEffect(() => {
+    if (!notificationsEnabled) return;
+    void scheduleProjectReminders(projects, {
+      playSound: soundsEnabled,
+      sound: notificationSound === 'silent' ? null : notificationSound,
+    }).catch((e) => {
+      console.error('Failed to schedule project reminders', e);
+    });
+  }, [projects, notificationsEnabled, soundsEnabled, notificationSound]);
+
+  return (
+    <View style={{ flex: 1, backgroundColor: '#fff' }}>
+      <SwipeToOpenMenu onOpen={() => setMenuOpen(true)}>
+        <SafeAreaView style={styles.screen}>
+          {/* ── Header ── */}
+          <View style={styles.header}>
+            <Pressable
+              onPress={() => setMenuOpen(true)}
+              style={styles.hamburger}
+            >
+              <View style={styles.bar} />
+              <View style={styles.bar} />
+              <View style={styles.bar} />
+            </Pressable>
+
+            <Image
+              source={require('@/assets/images/logo.png')}
+              style={{ width: 160, height: 44 }}
+              contentFit="contain"
+            />
+
+            {/* New project button */}
+            <Pressable
+              onPress={() => setUploadVisible(true)}
+              style={styles.addBtn}
+              hitSlop={6}
+            >
+              <MaterialIcons name="add-circle-outline" size={30} color="#be185d" />
+            </Pressable>
+          </View>
+
+          {/* ── Feed ── */}
+          <SectionList
+            sections={sections}
+            keyExtractor={(item) => item.id}
+            showsVerticalScrollIndicator={false}
+            style={{ backgroundColor: '#f1f5f9' }}
+            contentContainerStyle={{ paddingBottom: 20 }}
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
+            ListEmptyComponent={
+              <View style={styles.empty}>
+                <MaterialIcons name="dynamic-feed" size={60} color="#cbd5e1" />
+                <Text style={styles.emptyTitle}>No projects yet</Text>
+                <Text style={styles.emptySubtitle}>
+                  Tap <Text style={{ color: '#be185d', fontWeight: '600' }}>+</Text> to post the first project
+                </Text>
+              </View>
+            }
+            renderSectionHeader={({ section }) => (
+              <View style={styles.sectionHeader}>
+                <Text style={styles.sectionHeaderText}>{section.title}</Text>
+              </View>
+            )}
+            renderItem={({ item }) => (
+              <ProjectCard
+                project={item}
+                currentUserId={user?.uid}
+                onOpenComments={() => {
+                  setCommentsTitle(item.title);
+                  setCommentsProjectId(item.id);
+                }}
+              />
+            )}
+          />
+        </SafeAreaView>
+      </SwipeToOpenMenu>
+
+      {/* ── Side menu ── */}
+      <SideMenu visible={menuOpen} onClose={() => setMenuOpen(false)}>
+        {(requestClose) => (
+          <View style={{ flex: 1 }}>
+            {user && (
+              <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 14 }}>
+                <View style={styles.heroAvatarWrap}>
+                  {profilePhotoUrl ? (
+                    <Image
+                      source={{ uri: profilePhotoUrl }}
+                      style={styles.heroAvatar}
+                      contentFit="cover"
+                    />
+                  ) : (
+                    <View style={styles.heroAvatarFallback}>
+                      <Text style={styles.heroAvatarInitials}>
+                        {initials(user.displayName || user.email || 'Member')}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+                <View style={{ flex: 1, marginLeft: 10 }}>
+                  <Text style={styles.heroName} numberOfLines={1}>
+                    {user.displayName || user.email?.split('@')[0] || 'Member'}
+                  </Text>
+                  {user.email && (
+                    <Text style={styles.menuEmail} numberOfLines={1}>
+                      {user.email}
+                    </Text>
+                  )}
+                </View>
+              </View>
+            )}
+            <Text style={styles.menuTitle}>Menu</Text>
+            <View style={{ flex: 1 }}>
+              {[
+                { label: 'Home', route: '/(tabs)' as const },
+                { label: 'Community', route: '/(tabs)/community' as const },
+                { label: 'Club Dues', route: '/(tabs)/explore' as const },
+                { label: 'Finance', route: '/finance' as const },
+                { label: 'Calendar of Activities', route: '/calendar' as const },
+                { label: 'Settings', route: '/settings' as const },
+                { label: 'Profile', route: '/(tabs)/third' as const },
+              ].map((item) => (
+                <Pressable
+                  key={item.route}
+                  style={styles.menuItem}
+                  onPress={() => { router.push(item.route); requestClose(); }}
+                >
+                  <Text style={styles.menuItemText}>{item.label}</Text>
+                </Pressable>
+              ))}
+              <Pressable
+                style={[styles.menuItem, styles.menuItemHighlight]}
+                onPress={() => { router.push('/member/new'); requestClose(); }}
+              >
+                <MaterialIcons name="person-add" size={16} color="#be185d" style={{ marginRight: 8 }} />
+                <Text style={[styles.menuItemText, { color: '#be185d', fontWeight: '600' }]}>New Member Account</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.menuItem, styles.menuItemHighlight]}
+                onPress={() => { router.push('/member/list'); requestClose(); }}
+              >
+                <MaterialIcons name="group" size={16} color="#0369a1" style={{ marginRight: 8 }} />
+                <Text style={[styles.menuItemText, { color: '#0369a1', fontWeight: '600' }]}>View Members</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.menuItem, styles.menuItemHighlight]}
+                onPress={() => { router.push('/member/directory'); requestClose(); }}
+              >
+                <MaterialIcons name="folder" size={16} color="#0f172a" style={{ marginRight: 8 }} />
+                <Text style={[styles.menuItemText, { fontWeight: '600' }]}>Members Directory</Text>
+              </Pressable>
+            </View>
+            <Pressable
+              style={styles.signOutBtn}
+              onPress={() => { requestClose(); setTimeout(handleSignOut, 300); }}
+            >
+              <Text style={styles.signOutText}>Sign Out</Text>
+            </Pressable>
+          </View>
+        )}
+      </SideMenu>
+
+      {/* ── Comments modal ── */}
+      <CommentsModal
+        projectId={commentsProjectId}
+        projectTitle={commentsTitle}
+        onClose={() => setCommentsProjectId(null)}
+      />
+
+      {/* ── Upload modal ── */}
+      <UploadProjectModal
+        visible={uploadVisible}
+        onClose={() => setUploadVisible(false)}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  titleContainer: {
+  screen: { flex: 1, backgroundColor: '#fff' },
+  header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    backgroundColor: '#fff',
+    borderBottomWidth: 1,
+    borderColor: '#e2e8f0',
   },
-  stepContainer: {
-    gap: 8,
-    marginBottom: 8,
+  hamburger: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
   },
-  reactLogo: {
-    height: 178,
-    width: 290,
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
+  bar: { width: 22, height: 2, backgroundColor: '#475569' },
+  addBtn: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
+  heroRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: '#fff',
+    borderBottomWidth: 1,
+    borderColor: '#f1f5f9',
+  },
+  heroAvatarWrap: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    borderWidth: 3,
+    borderColor: '#fecaca',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.18,
+    shadowRadius: 6,
+    elevation: 4,
+    overflow: 'hidden',
+    backgroundColor: '#be185d',
+  },
+  heroAvatar: {
+    width: '100%',
+    height: '100%',
+  },
+  heroAvatarFallback: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroAvatarInitials: {
+    color: '#fff',
+    fontSize: 26,
+    fontWeight: '800',
+  },
+  heroGreeting: {
+    fontSize: 12,
+    color: '#94a3b8',
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+    marginBottom: 2,
+  },
+  heroName: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#0f172a',
+  },
+  empty: {
+    alignItems: 'center',
+    paddingTop: 100,
+    paddingHorizontal: 32,
+  },
+  emptyTitle: {
+    fontSize: 17,
+    fontWeight: '600',
+    color: '#94a3b8',
+    marginTop: 14,
+  },
+  emptySubtitle: {
+    fontSize: 14,
+    color: '#cbd5e1',
+    marginTop: 6,
+    textAlign: 'center',
+  },
+  sectionHeader: {
+    paddingHorizontal: 14,
+    paddingTop: 16,
+    paddingBottom: 8,
+    backgroundColor: '#f1f5f9',
+  },
+  sectionHeaderText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#0f172a',
+  },
+  menuTitle: { fontWeight: '700', fontSize: 18, color: '#0f172a', marginBottom: 2 },
+  menuEmail: { color: '#94a3b8', fontSize: 12, marginBottom: 20 },
+  menuItem: { paddingVertical: 13, borderBottomWidth: 1, borderColor: '#f1f5f9', flexDirection: 'row', alignItems: 'center' },
+  menuItemHighlight: { marginTop: 8, borderBottomWidth: 0 },
+  menuItemText: { color: '#0f172a', fontSize: 15 },
+  signOutBtn: { paddingVertical: 12, marginBottom: 6 },
+  signOutText: { color: '#be185d', fontSize: 15, fontWeight: '500' },
 });

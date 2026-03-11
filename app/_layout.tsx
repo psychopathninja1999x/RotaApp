@@ -1,24 +1,82 @@
-import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
-import { Stack } from 'expo-router';
+import '../global.css';
+
+import { DefaultTheme, ThemeProvider } from '@react-navigation/native';
+import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { View } from 'react-native';
+import * as ExpoSplashScreen from 'expo-splash-screen';
 import 'react-native-reanimated';
+import { useEffect, useState } from 'react';
 
-import { useColorScheme } from '@/hooks/use-color-scheme';
+import { AuthProvider, useAuth } from '@/contexts/auth-context';
+import { SettingsProvider } from '@/contexts/settings-context';
+import { initNotifications } from '@/lib/notifications';
+import { AppSplashScreen } from '@/components/app-splash-screen';
 
-export const unstable_settings = {
-  anchor: '(tabs)',
-};
+// Keep the native splash visible until our custom one takes over
+ExpoSplashScreen.preventAutoHideAsync().catch(() => {});
 
-export default function RootLayout() {
-  const colorScheme = useColorScheme();
+function RootLayoutNav() {
+  const { user, loading } = useAuth();
+  const router = useRouter();
+  const segments = useSegments();
+  const [splashDone, setSplashDone] = useState(false);
+
+  // Auth-based navigation
+  useEffect(() => {
+    if (loading || !splashDone) return;
+    const inAuthGroup = segments[0] === '(auth)';
+    if (!user && !inAuthGroup) {
+      router.replace('/(auth)/');
+    } else if (user && inAuthGroup) {
+      router.replace('/(tabs)');
+    }
+  }, [user, loading, splashDone]);
+
+  // Init notifications once auth settles
+  useEffect(() => {
+    if (!user || loading) return;
+    void initNotifications().catch(() => {});
+  }, [user?.uid, loading]);
 
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <Stack>
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
-      </Stack>
-      <StatusBar style="auto" />
-    </ThemeProvider>
+    <View style={{ flex: 1 }}>
+      {/* Main navigation — always mounted so screens can load under the splash */}
+      <ThemeProvider value={DefaultTheme}>
+        <Stack screenOptions={{ headerShown: false }}>
+          <Stack.Screen name="(auth)" />
+          <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="project/[id]" />
+          <Stack.Screen name="member/new" />
+          <Stack.Screen name="member/list" />
+          <Stack.Screen name="member/directory" />
+          <Stack.Screen name="finance" />
+          <Stack.Screen name="calendar" />
+          <Stack.Screen name="settings" />
+        </Stack>
+        <StatusBar style="dark" backgroundColor="#ffffff" />
+      </ThemeProvider>
+
+      {/* Custom splash — sits on top until splashDone */}
+      {!splashDone && (
+        <AppSplashScreen
+          isReady={!loading}
+          onDone={() => setSplashDone(true)}
+        />
+      )}
+    </View>
+  );
+}
+
+export default function RootLayout() {
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <AuthProvider>
+        <SettingsProvider>
+          <RootLayoutNav />
+        </SettingsProvider>
+      </AuthProvider>
+    </GestureHandlerRootView>
   );
 }
