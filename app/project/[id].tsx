@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -15,6 +15,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 
 import { useAuth } from '@/contexts/auth-context';
+import { getProfile } from '@/lib/profile';
 import {
   subscribeToProject,
   subscribeToJoinedUsers,
@@ -58,6 +59,7 @@ export default function ProjectDetailScreen() {
   const [comments, setComments] = useState<Comment[]>([]);
   const [hasJoined, setHasJoined] = useState(false);
   const [loadingProject, setLoadingProject] = useState(true);
+  const optimisticJoinRef = useRef(false);
 
   // Subscribe to live project
   useEffect(() => {
@@ -83,24 +85,38 @@ export default function ProjectDetailScreen() {
     return () => unsub?.();
   }, [id]);
 
-  // Track whether current user has joined
+  // Track whether current user has joined (don't overwrite optimistic join until server confirms)
   useEffect(() => {
     if (!user || !id) return;
-    setHasJoined(joinedUsers.some((u) => u.userId === user.uid));
+    const serverSaysJoined = joinedUsers.some((u) => u.userId === user.uid);
+    if (serverSaysJoined) {
+      optimisticJoinRef.current = false;
+      setHasJoined(true);
+    } else if (!optimisticJoinRef.current) {
+      setHasJoined(false);
+    }
   }, [joinedUsers, user?.uid]);
 
-  const handleToggleJoin = () => {
+  const handleToggleJoin = async () => {
     if (!user || !id) return;
     const willJoin = !hasJoined;
     setHasJoined(willJoin);
-    const userName = user.displayName || user.email?.split('@')[0] || 'Member';
-    void toggleJoin(
-      id,
-      user.uid,
-      userName,
-      profilePhotoUrl ?? undefined,
-      profileDesignation ?? undefined
-    );
+    if (willJoin) optimisticJoinRef.current = true;
+    try {
+      const profile = await getProfile(user.uid);
+      const userName =
+        profile?.displayName || user.displayName || user.email?.split('@')[0] || 'Member';
+      const designation = profile?.designation || profileDesignation || undefined;
+      await toggleJoin(
+        id,
+        user.uid,
+        userName,
+        profilePhotoUrl ?? undefined,
+        designation
+      );
+    } finally {
+      optimisticJoinRef.current = false;
+    }
   };
 
   const handleDelete = () => {
@@ -171,7 +187,10 @@ export default function ProjectDetailScreen() {
 
         <View style={styles.body}>
           {/* Author */}
-            <View style={styles.authorRow}>
+            <Pressable
+              onPress={() => router.push(`/user/${project.createdBy}`)}
+              style={({ pressed }) => [styles.authorRow, pressed && { opacity: 0.8 }]}
+            >
               <View style={styles.avatar}>
                 {project.createdByPhotoUrl ? (
                   <Image
@@ -190,7 +209,7 @@ export default function ProjectDetailScreen() {
                 </Text>
                 <Text style={styles.postedText}>Posted {formatDate(project.createdAt)}</Text>
               </View>
-            </View>
+            </Pressable>
 
           {/* Title */}
           <Text style={styles.title}>{project.title}</Text>
@@ -288,7 +307,15 @@ export default function ProjectDetailScreen() {
               {comments.map((c) => (
                 <View key={c.id} style={styles.commentRow}>
                   <View style={styles.commentAvatar}>
-                    <Text style={styles.commentAvatarText}>{initials(c.userName)}</Text>
+                    {c.userPhotoUrl ? (
+                      <Image
+                        source={{ uri: c.userPhotoUrl }}
+                        style={styles.commentAvatarImg}
+                        contentFit="cover"
+                      />
+                    ) : (
+                      <Text style={styles.commentAvatarText}>{initials(c.userName)}</Text>
+                    )}
                   </View>
                   <View style={styles.commentBubble}>
                     <Text style={styles.commentAuthor}>{c.userName}</Text>
@@ -429,11 +456,13 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
+    overflow: 'hidden',
     backgroundColor: '#e2e8f0',
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
   },
+  commentAvatarImg: { width: 34, height: 34, borderRadius: 17 },
   commentAvatarText: { color: '#475569', fontWeight: '700', fontSize: 12 },
   commentBubble: {
     flex: 1,

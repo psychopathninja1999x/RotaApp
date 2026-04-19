@@ -22,6 +22,7 @@ import { getAuth, createUserWithEmailAndPassword } from 'firebase/auth';
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { firebaseConfig, isFirebaseConfigured } from '@/lib/firebase.config';
 import { saveProfile } from '@/lib/profile';
+import { setUserPermissions, DEFAULT_PERMISSIONS } from '@/lib/permissions';
 
 const DESIGNATIONS = [
   'Club Adviser',
@@ -123,6 +124,8 @@ export default function NewMemberScreen() {
         dateOfBirthKey: dobKey,
         photoUrl: '',
       });
+
+      await setUserPermissions(uid, DEFAULT_PERMISSIONS);
 
       Alert.alert(
         'Account Created',

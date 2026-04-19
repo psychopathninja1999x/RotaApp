@@ -18,7 +18,7 @@ import {
 } from '@/lib/community';
 import { sendLocalNotification } from '@/lib/notifications';
 import { useSettings } from '@/contexts/settings-context';
-import { getAllProfiles, type UserProfile } from '@/lib/profile';
+import { getAllProfiles, getProfile, type UserProfile } from '@/lib/profile';
 import { CommunityPostCard } from '@/components/community-post-card';
 import { CommunityCommentsModal } from '@/components/community-comments-modal';
 import { UploadCommunityPostModal } from '@/components/upload-community-post-modal';
@@ -100,7 +100,7 @@ export default function CommunityScreen() {
       });
   }, []);
 
-  const handleToggleReact = (postId: string) => {
+  const handleToggleReact = async (postId: string) => {
     if (!user) return;
     const already = reactedIds.has(postId);
     setReactedIds((prev) => {
@@ -109,7 +109,9 @@ export default function CommunityScreen() {
       else next.add(postId);
       return next;
     });
-    const userName = user.displayName || user.email?.split('@')[0] || 'Member';
+    const profile = await getProfile(user.uid);
+    const userName =
+      profile?.displayName || user.displayName || user.email?.split('@')[0] || 'Member';
     void toggleCommunityReaction(postId, user.uid, userName);
   };
 

@@ -11,8 +11,10 @@ import { useEffect, useState } from 'react';
 
 import { AuthProvider, useAuth } from '@/contexts/auth-context';
 import { SettingsProvider } from '@/contexts/settings-context';
+import { PermissionsProvider } from '@/contexts/permissions-context';
 import { initNotifications } from '@/lib/notifications';
 import { AppSplashScreen } from '@/components/app-splash-screen';
+import { NotificationManager } from '@/components/notification-manager';
 
 // Keep the native splash visible until our custom one takes over
 ExpoSplashScreen.preventAutoHideAsync().catch(() => {});
@@ -48,15 +50,20 @@ function RootLayoutNav() {
           <Stack.Screen name="(auth)" />
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="project/[id]" />
+          <Stack.Screen name="user/[id]" />
           <Stack.Screen name="member/new" />
           <Stack.Screen name="member/list" />
           <Stack.Screen name="member/directory" />
           <Stack.Screen name="finance" />
           <Stack.Screen name="calendar" />
           <Stack.Screen name="settings" />
+          <Stack.Screen name="rbac" />
         </Stack>
         <StatusBar style="dark" backgroundColor="#ffffff" />
       </ThemeProvider>
+
+      {/* Notification manager: club dues, birthdays, community comments */}
+      {user && <NotificationManager />}
 
       {/* Custom splash — sits on top until splashDone */}
       {!splashDone && (
@@ -74,7 +81,9 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <AuthProvider>
         <SettingsProvider>
-          <RootLayoutNav />
+          <PermissionsProvider>
+            <RootLayoutNav />
+          </PermissionsProvider>
         </SettingsProvider>
       </AuthProvider>
     </GestureHandlerRootView>

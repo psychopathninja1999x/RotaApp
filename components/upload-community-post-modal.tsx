@@ -16,6 +16,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAuth } from '@/contexts/auth-context';
+import { getProfile } from '@/lib/profile';
 import { createCommunityPost } from '@/lib/community';
 
 type Props = {
@@ -65,15 +66,18 @@ export function UploadCommunityPostModal({ visible, onClose }: Props) {
     if (!user) return;
     setUploading(true);
     try {
+      const profile = await getProfile(user.uid);
       const userName =
-        user.displayName || user.email?.split('@')[0] || 'Member';
+        profile?.displayName || user.displayName || user.email?.split('@')[0] || 'Member';
+      const photoUrl = profile?.photoUrl || profilePhotoUrl || undefined;
+      const designation = profile?.designation || profileDesignation || undefined;
       await createCommunityPost(
         text.trim(),
         imageUri,
         user.uid,
         userName,
-        profilePhotoUrl ?? undefined,
-        profileDesignation ?? undefined
+        photoUrl,
+        designation
       );
       reset();
       onClose();

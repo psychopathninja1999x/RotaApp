@@ -13,6 +13,7 @@ import {
   serverTimestamp,
   increment,
   setDoc,
+  where,
   type Timestamp,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -42,6 +43,7 @@ export type Comment = {
   id: string;
   userId: string;
   userName: string;
+  userPhotoUrl?: string;
   userDesignation?: string;
   text: string;
   createdAt: Timestamp | null;
@@ -81,7 +83,12 @@ export function subscribeToJoinedUsers(
     orderBy('joinedAt', 'asc')
   );
   return onSnapshot(q, (snap) => {
-    onData(snap.docs.map((d) => d.data() as JoinedUser));
+    onData(
+      snap.docs.map((d) => {
+        const data = d.data();
+        return { ...data, userId: data.userId ?? d.id } as JoinedUser;
+      })
+    );
   });
 }
 
@@ -233,12 +240,14 @@ export async function addComment(
   userId: string,
   userName: string,
   text: string,
-  userDesignation?: string
+  userDesignation?: string,
+  userPhotoUrl?: string
 ): Promise<void> {
   if (!db) return;
   await addDoc(collection(db, 'projects', projectId, 'comments'), {
     userId,
     userName,
+    userPhotoUrl: userPhotoUrl ?? '',
     userDesignation: userDesignation ?? '',
     text,
     createdAt: serverTimestamp(),
@@ -297,4 +306,24 @@ export async function createProject(
 export async function deleteProject(projectId: string): Promise<void> {
   if (!db) return;
   await deleteDoc(doc(db, 'projects', projectId));
+}
+
+/**
+ * Update createdByPhotoUrl on all projects created by a user.
+ * Call this when the user uploads a new avatar.
+ */
+export async function updateCreatorPhotoInProjects(
+  userId: string,
+  photoUrl: string
+): Promise<void> {
+  if (!db) return;
+  const q = query(
+    collection(db, 'projects'),
+    where('createdBy', '==', userId)
+  );
+  const snap = await getDocs(q);
+  const updates = snap.docs.map((d) =>
+    updateDoc(d.ref, { createdByPhotoUrl: photoUrl })
+  );
+  await Promise.all(updates);
 }

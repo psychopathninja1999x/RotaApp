@@ -18,6 +18,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAuth } from '@/contexts/auth-context';
+import { getProfile } from '@/lib/profile';
 import { createProject } from '@/lib/projects';
 
 function formatDate(date: Date): string {
@@ -74,8 +75,6 @@ export function UploadProjectModal({ visible, onClose }: Props) {
     if (!user) return;
     setUploading(true);
     try {
-      const userName =
-        user.displayName || user.email?.split('@')[0] || 'Member';
       const eventDateString = eventDate ? formatDate(eventDate) : '';
       const eventDateKey =
         eventDate != null
@@ -83,6 +82,11 @@ export function UploadProjectModal({ visible, onClose }: Props) {
               eventDate.getDate()
             ).padStart(2, '0')}`
           : '';
+      const profile = await getProfile(user.uid);
+      const userName =
+        profile?.displayName || user.displayName || user.email?.split('@')[0] || 'Member';
+      const photoUrl = profile?.photoUrl || profilePhotoUrl || undefined;
+      const designation = profile?.designation || profileDesignation || undefined;
       await createProject(
         title.trim(),
         description.trim(),
@@ -91,8 +95,8 @@ export function UploadProjectModal({ visible, onClose }: Props) {
         userName,
         eventDateString,
         location.trim(),
-        profilePhotoUrl ?? undefined,
-        profileDesignation ?? undefined,
+        photoUrl,
+        designation,
         eventDateKey
       );
       reset();

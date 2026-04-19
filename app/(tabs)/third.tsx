@@ -30,6 +30,10 @@ import {
   updateAuthPassword,
   type UserProfile,
 } from '@/lib/profile';
+import { updateCreatorPhotoInProjects } from '@/lib/projects';
+import { updateCreatorPhotoInCommunityPosts } from '@/lib/community';
+import { usePermissions } from '@/contexts/permissions-context';
+import type { UserPermissions } from '@/lib/permissions';
 
 function initials(name: string): string {
   return (name || 'U')
@@ -42,8 +46,26 @@ function initials(name: string): string {
 
 type Section = 'email' | 'password';
 
+type MenuItem = {
+  label: string;
+  route: string;
+  permKey?: keyof UserPermissions;
+};
+
+const ALL_MENU_ITEMS: MenuItem[] = [
+  { label: 'Home', route: '/(tabs)' },
+  { label: 'Community', route: '/(tabs)/community', permKey: 'canViewCommunity' },
+  { label: 'Club Dues', route: '/(tabs)/explore', permKey: 'canViewClubDues' },
+  { label: 'Finance', route: '/finance', permKey: 'canViewFinance' },
+  { label: 'Calendar of Activities', route: '/calendar', permKey: 'canViewCalendar' },
+  { label: 'Settings', route: '/settings', permKey: 'canViewSettings' },
+  { label: 'RBAC', route: '/rbac', permKey: 'canViewRBAC' },
+  { label: 'Profile', route: '/(tabs)/third' },
+];
+
 export default function ProfileScreen() {
   const { user, reloadPhotoUrl } = useAuth();
+  const { permissions } = usePermissions();
   const [menuOpen, setMenuOpen] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
@@ -111,7 +133,12 @@ export default function ProfileScreen() {
       const downloadUrl = await uploadAvatar(user.uid, localUri);
       await saveProfile(user.uid, { photoUrl: downloadUrl });
       setAvatarUri(downloadUrl);
-      await reloadPhotoUrl(); // update auth context so cards/feed refresh
+      // Update avatar on all projects and community posts created by this user (must run before reloadPhotoUrl so Firestore listeners get fresh data)
+      await Promise.all([
+        updateCreatorPhotoInProjects(user.uid, downloadUrl),
+        updateCreatorPhotoInCommunityPosts(user.uid, downloadUrl),
+      ]);
+      await reloadPhotoUrl(); // update auth context for modals/other UI
     } catch (e) {
       Alert.alert('Upload failed', e instanceof Error ? e.message : 'Could not save avatar.');
       setAvatarUri(null);
@@ -459,44 +486,44 @@ export default function ProfileScreen() {
               <Text style={menuStyles.email} numberOfLines={1}>{user.email}</Text>
             )}
             <View style={{ flex: 1 }}>
-              {[
-                { label: 'Home', route: '/(tabs)' as const },
-                { label: 'Community', route: '/(tabs)/community' as const },
-                { label: 'Club Dues', route: '/(tabs)/explore' as const },
-                { label: 'Finance', route: '/finance' as const },
-                { label: 'Calendar of Activities', route: '/calendar' as const },
-                { label: 'Settings', route: '/settings' as const },
-                { label: 'Profile', route: '/(tabs)/third' as const },
-              ].map((item) => (
+              {ALL_MENU_ITEMS
+                .filter((item) => !item.permKey || permissions[item.permKey])
+                .map((item) => (
+                  <Pressable
+                    key={item.route}
+                    style={menuStyles.item}
+                    onPress={() => { router.push(item.route as any); requestClose(); }}
+                  >
+                    <Text style={menuStyles.itemText}>{item.label}</Text>
+                  </Pressable>
+                ))}
+              {permissions.canCreateMember && (
                 <Pressable
-                  key={item.route}
-                  style={menuStyles.item}
-                  onPress={() => { router.push(item.route); requestClose(); }}
+                  style={menuStyles.newMemberBtn}
+                  onPress={() => { router.push('/member/new'); requestClose(); }}
                 >
-                  <Text style={menuStyles.itemText}>{item.label}</Text>
+                  <MaterialIcons name="person-add" size={16} color="#be185d" />
+                  <Text style={menuStyles.newMemberText}>New Member Account</Text>
                 </Pressable>
-              ))}
-              <Pressable
-                style={menuStyles.newMemberBtn}
-                onPress={() => { router.push('/member/new'); requestClose(); }}
-              >
-                <MaterialIcons name="person-add" size={16} color="#be185d" />
-                <Text style={menuStyles.newMemberText}>New Member Account</Text>
-              </Pressable>
-              <Pressable
-                style={menuStyles.viewMembersBtn}
-                onPress={() => { router.push('/member/list'); requestClose(); }}
-              >
-                <MaterialIcons name="group" size={16} color="#0369a1" />
-                <Text style={menuStyles.viewMembersText}>View Members</Text>
-              </Pressable>
-              <Pressable
-                style={menuStyles.viewMembersBtn}
-                onPress={() => { router.push('/member/directory'); requestClose(); }}
-              >
-                <MaterialIcons name="folder" size={16} color="#0f172a" />
-                <Text style={menuStyles.directoryText}>Members Directory</Text>
-              </Pressable>
+              )}
+              {permissions.canViewMembers && (
+                <Pressable
+                  style={menuStyles.viewMembersBtn}
+                  onPress={() => { router.push('/member/list'); requestClose(); }}
+                >
+                  <MaterialIcons name="group" size={16} color="#0369a1" />
+                  <Text style={menuStyles.viewMembersText}>View Members</Text>
+                </Pressable>
+              )}
+              {permissions.canViewMemberDirectory && (
+                <Pressable
+                  style={menuStyles.viewMembersBtn}
+                  onPress={() => { router.push('/member/directory'); requestClose(); }}
+                >
+                  <MaterialIcons name="folder" size={16} color="#0f172a" />
+                  <Text style={menuStyles.directoryText}>Members Directory</Text>
+                </Pressable>
+              )}
             </View>
             <Pressable
               style={menuStyles.signOut}

@@ -42,6 +42,7 @@ export type CommunityComment = {
   id: string;
   userId: string;
   userName: string;
+  userPhotoUrl?: string;
   userDesignation?: string;
   text: string;
   createdAt: Timestamp | null;
@@ -107,12 +108,14 @@ export async function addCommunityComment(
   userId: string,
   userName: string,
   text: string,
-  userDesignation?: string
+  userDesignation?: string,
+  userPhotoUrl?: string
 ): Promise<void> {
   if (!db) return;
   await addDoc(collection(db, 'communityPosts', postId, 'comments'), {
     userId,
     userName,
+    userPhotoUrl: userPhotoUrl ?? '',
     userDesignation: userDesignation ?? '',
     text,
     createdAt: serverTimestamp(),
@@ -160,6 +163,84 @@ export async function createCommunityPost(
     await updateDoc(docRef, { photoUrl });
   }
   return docRef.id;
+}
+
+export type NewCommunityCommentPayload = {
+  postId: string;
+  commentText: string;
+  commenterName: string;
+  commenterUserId: string;
+};
+
+/**
+ * Subscribe to new comments on recent community posts. Calls onNewComment when
+ * a new comment is added to any of the latest posts. Use for push notifications.
+ * Skips the initial snapshot to avoid notifying for existing comments.
+ */
+export function subscribeToNewCommunityComments(
+  onNewComment: (payload: NewCommunityCommentPayload) => void
+): (() => void) {
+  if (!db) return () => {};
+
+  const commentUnsubs = new Map<string, () => void>();
+
+  const postsUnsub = onSnapshot(
+    query(
+      collection(db, 'communityPosts'),
+      orderBy('createdAt', 'desc'),
+      limit(15)
+    ),
+    (postSnap) => {
+      const newPostIds = new Set(postSnap.docs.map((d) => d.id));
+
+      // Unsubscribe from comments for posts that left the top 15
+      for (const pid of commentUnsubs.keys()) {
+        if (!newPostIds.has(pid)) {
+          commentUnsubs.get(pid)?.();
+          commentUnsubs.delete(pid);
+        }
+      }
+
+      // Subscribe to comments for new posts
+      for (const docSnap of postSnap.docs) {
+        const pid = docSnap.id;
+        if (commentUnsubs.has(pid)) continue;
+
+        let initialDone = false;
+        const commentsUnsub = onSnapshot(
+          query(
+            collection(db, 'communityPosts', pid, 'comments'),
+            orderBy('createdAt', 'desc'),
+            limit(50)
+          ),
+          (commentSnap) => {
+            if (!initialDone) {
+              initialDone = true;
+              return;
+            }
+            for (const change of commentSnap.docChanges()) {
+              if (change.type === 'added') {
+                const d = change.doc.data();
+                onNewComment({
+                  postId: pid,
+                  commentText: (d?.text ?? '').toString().slice(0, 80),
+                  commenterName: (d?.userName ?? 'Someone').toString(),
+                  commenterUserId: (d?.userId ?? '').toString(),
+                });
+              }
+            }
+          }
+        );
+        commentUnsubs.set(pid, commentsUnsub);
+      }
+    }
+  );
+
+  return () => {
+    postsUnsub();
+    commentUnsubs.forEach((u) => u());
+    commentUnsubs.clear();
+  };
 }
 
 /** Subscribe to reactions for a post (used to derive counts / current user reaction). */
@@ -322,6 +403,26 @@ export async function ensureBirthdayAnnouncementForToday(
   if (!postRef) {
     return;
   }
+}
+
+/**
+ * Update createdByPhotoUrl on all community posts created by a user.
+ * Call this when the user uploads a new avatar.
+ */
+export async function updateCreatorPhotoInCommunityPosts(
+  userId: string,
+  photoUrl: string
+): Promise<void> {
+  if (!db) return;
+  const q = query(
+    collection(db, 'communityPosts'),
+    where('createdBy', '==', userId)
+  );
+  const snap = await getDocs(q);
+  const updates = snap.docs.map((d) =>
+    updateDoc(d.ref, { createdByPhotoUrl: photoUrl })
+  );
+  await Promise.all(updates);
 }
 
 

@@ -22,6 +22,8 @@ import { signOut } from '@/lib/auth';
 import { subscribeToProjects, fetchProjectsOnce, type Project } from '@/lib/projects';
 import { scheduleProjectReminders, sendLocalNotification } from '@/lib/notifications';
 import { useSettings } from '@/contexts/settings-context';
+import { usePermissions } from '@/contexts/permissions-context';
+import type { UserPermissions } from '@/lib/permissions';
 
 type ProjectSection = {
   title: string;
@@ -77,9 +79,27 @@ function getProjectDate(project: Project): Date | null {
   return parseEventDateString(project.eventDate);
 }
 
+type MenuItem = {
+  label: string;
+  route: string;
+  permKey?: keyof UserPermissions;
+};
+
+const ALL_MENU_ITEMS: MenuItem[] = [
+  { label: 'Home', route: '/(tabs)' },
+  { label: 'Community', route: '/(tabs)/community', permKey: 'canViewCommunity' },
+  { label: 'Club Dues', route: '/(tabs)/explore', permKey: 'canViewClubDues' },
+  { label: 'Finance', route: '/finance', permKey: 'canViewFinance' },
+  { label: 'Calendar of Activities', route: '/calendar', permKey: 'canViewCalendar' },
+  { label: 'Settings', route: '/settings', permKey: 'canViewSettings' },
+  { label: 'RBAC', route: '/rbac', permKey: 'canViewRBAC' },
+  { label: 'Profile', route: '/(tabs)/third' },
+];
+
 export default function HomeScreen() {
   const { user, profilePhotoUrl } = useAuth();
   const { notificationsEnabled, soundsEnabled, notificationSound } = useSettings();
+  const { permissions } = usePermissions();
   const [menuOpen, setMenuOpen] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const [refreshing, setRefreshing] = useState(false);
@@ -213,14 +233,17 @@ export default function HomeScreen() {
               contentFit="contain"
             />
 
-            {/* New project button */}
-            <Pressable
-              onPress={() => setUploadVisible(true)}
-              style={styles.addBtn}
-              hitSlop={6}
-            >
-              <MaterialIcons name="add-circle-outline" size={30} color="#be185d" />
-            </Pressable>
+            {permissions.canPostProject ? (
+              <Pressable
+                onPress={() => setUploadVisible(true)}
+                style={styles.addBtn}
+                hitSlop={6}
+              >
+                <MaterialIcons name="add-circle-outline" size={30} color="#be185d" />
+              </Pressable>
+            ) : (
+              <View style={{ width: 40 }} />
+            )}
           </View>
 
           {/* ── Feed ── */}
@@ -236,9 +259,11 @@ export default function HomeScreen() {
               <View style={styles.empty}>
                 <MaterialIcons name="dynamic-feed" size={60} color="#cbd5e1" />
                 <Text style={styles.emptyTitle}>No projects yet</Text>
-                <Text style={styles.emptySubtitle}>
-                  Tap <Text style={{ color: '#be185d', fontWeight: '600' }}>+</Text> to post the first project
-                </Text>
+                {permissions.canPostProject && (
+                  <Text style={styles.emptySubtitle}>
+                    Tap <Text style={{ color: '#be185d', fontWeight: '600' }}>+</Text> to post the first project
+                  </Text>
+                )}
               </View>
             }
             renderSectionHeader={({ section }) => (
@@ -295,44 +320,44 @@ export default function HomeScreen() {
             )}
             <Text style={styles.menuTitle}>Menu</Text>
             <View style={{ flex: 1 }}>
-              {[
-                { label: 'Home', route: '/(tabs)' as const },
-                { label: 'Community', route: '/(tabs)/community' as const },
-                { label: 'Club Dues', route: '/(tabs)/explore' as const },
-                { label: 'Finance', route: '/finance' as const },
-                { label: 'Calendar of Activities', route: '/calendar' as const },
-                { label: 'Settings', route: '/settings' as const },
-                { label: 'Profile', route: '/(tabs)/third' as const },
-              ].map((item) => (
+              {ALL_MENU_ITEMS
+                .filter((item) => !item.permKey || permissions[item.permKey])
+                .map((item) => (
+                  <Pressable
+                    key={item.route}
+                    style={styles.menuItem}
+                    onPress={() => { router.push(item.route as any); requestClose(); }}
+                  >
+                    <Text style={styles.menuItemText}>{item.label}</Text>
+                  </Pressable>
+                ))}
+              {permissions.canCreateMember && (
                 <Pressable
-                  key={item.route}
-                  style={styles.menuItem}
-                  onPress={() => { router.push(item.route); requestClose(); }}
+                  style={[styles.menuItem, styles.menuItemHighlight]}
+                  onPress={() => { router.push('/member/new'); requestClose(); }}
                 >
-                  <Text style={styles.menuItemText}>{item.label}</Text>
+                  <MaterialIcons name="person-add" size={16} color="#be185d" style={{ marginRight: 8 }} />
+                  <Text style={[styles.menuItemText, { color: '#be185d', fontWeight: '600' }]}>New Member Account</Text>
                 </Pressable>
-              ))}
-              <Pressable
-                style={[styles.menuItem, styles.menuItemHighlight]}
-                onPress={() => { router.push('/member/new'); requestClose(); }}
-              >
-                <MaterialIcons name="person-add" size={16} color="#be185d" style={{ marginRight: 8 }} />
-                <Text style={[styles.menuItemText, { color: '#be185d', fontWeight: '600' }]}>New Member Account</Text>
-              </Pressable>
-              <Pressable
-                style={[styles.menuItem, styles.menuItemHighlight]}
-                onPress={() => { router.push('/member/list'); requestClose(); }}
-              >
-                <MaterialIcons name="group" size={16} color="#0369a1" style={{ marginRight: 8 }} />
-                <Text style={[styles.menuItemText, { color: '#0369a1', fontWeight: '600' }]}>View Members</Text>
-              </Pressable>
-              <Pressable
-                style={[styles.menuItem, styles.menuItemHighlight]}
-                onPress={() => { router.push('/member/directory'); requestClose(); }}
-              >
-                <MaterialIcons name="folder" size={16} color="#0f172a" style={{ marginRight: 8 }} />
-                <Text style={[styles.menuItemText, { fontWeight: '600' }]}>Members Directory</Text>
-              </Pressable>
+              )}
+              {permissions.canViewMembers && (
+                <Pressable
+                  style={[styles.menuItem, styles.menuItemHighlight]}
+                  onPress={() => { router.push('/member/list'); requestClose(); }}
+                >
+                  <MaterialIcons name="group" size={16} color="#0369a1" style={{ marginRight: 8 }} />
+                  <Text style={[styles.menuItemText, { color: '#0369a1', fontWeight: '600' }]}>View Members</Text>
+                </Pressable>
+              )}
+              {permissions.canViewMemberDirectory && (
+                <Pressable
+                  style={[styles.menuItem, styles.menuItemHighlight]}
+                  onPress={() => { router.push('/member/directory'); requestClose(); }}
+                >
+                  <MaterialIcons name="folder" size={16} color="#0f172a" style={{ marginRight: 8 }} />
+                  <Text style={[styles.menuItemText, { fontWeight: '600' }]}>Members Directory</Text>
+                </Pressable>
+              )}
             </View>
             <Pressable
               style={styles.signOutBtn}
@@ -352,10 +377,12 @@ export default function HomeScreen() {
       />
 
       {/* ── Upload modal ── */}
-      <UploadProjectModal
-        visible={uploadVisible}
-        onClose={() => setUploadVisible(false)}
-      />
+      {permissions.canPostProject && (
+        <UploadProjectModal
+          visible={uploadVisible}
+          onClose={() => setUploadVisible(false)}
+        />
+      )}
     </View>
   );
 }

@@ -76,18 +76,26 @@ export function ProjectCard({
     <View style={[styles.card, deleting && { opacity: 0.4 }]}>
       {/* Author row */}
       <View style={styles.header}>
-        <View style={styles.avatar}>
-          {project.createdByPhotoUrl ? (
-            <Image
-              source={{ uri: project.createdByPhotoUrl }}
-              style={styles.avatarImg}
-              contentFit="cover"
-            />
-          ) : (
-            <Text style={styles.avatarText}>{initials(project.createdByName)}</Text>
-          )}
-        </View>
-        <View style={{ flex: 1, marginLeft: 10 }}>
+        <Pressable
+          onPress={() => router.push(`/user/${project.createdBy}`)}
+          style={({ pressed }) => [styles.avatarWrap, pressed && { opacity: 0.8 }]}
+        >
+          <View style={styles.avatar}>
+            {project.createdByPhotoUrl ? (
+              <Image
+                source={{ uri: project.createdByPhotoUrl }}
+                style={styles.avatarImg}
+                contentFit="cover"
+              />
+            ) : (
+              <Text style={styles.avatarText}>{initials(project.createdByName)}</Text>
+            )}
+          </View>
+        </Pressable>
+        <Pressable
+          onPress={() => router.push(`/user/${project.createdBy}`)}
+          style={({ pressed }) => [{ flex: 1, marginLeft: 10 }, pressed && { opacity: 0.8 }]}
+        >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <Text style={styles.authorName} numberOfLines={1}>
               {project.createdByName}
@@ -102,7 +110,7 @@ export function ProjectCard({
             ) : null}
           </View>
           <Text style={styles.postedText}>Posted {formatDate(project.createdAt)}</Text>
-        </View>
+        </Pressable>
         {isOwner && (
           <Pressable
             onPress={handleDelete}
@@ -204,6 +212,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 12,
   },
+  avatarWrap: { width: 44, height: 44 },
   avatar: {
     width: 44,
     height: 44,

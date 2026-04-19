@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { Image } from 'expo-image';
 import { MaterialIcons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import type { CommunityPost } from '@/lib/community';
 
 type Props = {
@@ -50,6 +51,7 @@ export function CommunityPostCard({
   canDelete,
   onDelete,
 }: Props) {
+  const router = useRouter();
   const reactionCount = post.reactionCount ?? 0;
   const commentCount = post.commentCount ?? 0;
 
@@ -57,18 +59,26 @@ export function CommunityPostCard({
     <View style={styles.card}>
       {/* Author row */}
       <View style={styles.header}>
-        <View style={styles.avatar}>
-          {post.createdByPhotoUrl ? (
-            <Image
-              source={{ uri: post.createdByPhotoUrl }}
-              style={styles.avatarImg}
-              contentFit="cover"
-            />
-          ) : (
-            <Text style={styles.avatarText}>{initials(post.createdByName)}</Text>
-          )}
-        </View>
-        <View style={{ flex: 1, marginLeft: 10 }}>
+        <Pressable
+          onPress={() => router.push(`/user/${post.createdBy}`)}
+          style={({ pressed }) => [styles.avatarWrap, pressed && { opacity: 0.8 }]}
+        >
+          <View style={styles.avatar}>
+            {post.createdByPhotoUrl ? (
+              <Image
+                source={{ uri: post.createdByPhotoUrl }}
+                style={styles.avatarImg}
+                contentFit="cover"
+              />
+            ) : (
+              <Text style={styles.avatarText}>{initials(post.createdByName)}</Text>
+            )}
+          </View>
+        </Pressable>
+        <Pressable
+          onPress={() => router.push(`/user/${post.createdBy}`)}
+          style={({ pressed }) => [{ flex: 1, marginLeft: 10 }, pressed && { opacity: 0.8 }]}
+        >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <Text style={styles.authorName} numberOfLines={1}>
               {post.createdByName}
@@ -83,7 +93,7 @@ export function CommunityPostCard({
             ) : null}
           </View>
           <Text style={styles.postedText}>{timeAgo(post.createdAt)}</Text>
-        </View>
+        </Pressable>
         {canDelete && (
           <Pressable
             onPress={onDelete}
@@ -163,6 +173,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 10,
   },
+  avatarWrap: { width: 40, height: 40 },
   avatar: {
     width: 40,
     height: 40,

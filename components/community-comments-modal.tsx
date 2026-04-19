@@ -12,8 +12,10 @@ import {
   StyleSheet,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Image } from 'expo-image';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAuth } from '@/contexts/auth-context';
+import { getProfile } from '@/lib/profile';
 import {
   subscribeToCommunityComments,
   addCommunityComment,
@@ -42,7 +44,7 @@ function timeAgo(ts: CommunityComment['createdAt']): string {
 }
 
 export function CommunityCommentsModal({ postId, postTitle, onClose }: Props) {
-  const { user, profileDesignation } = useAuth();
+  const { user, profileDesignation, profilePhotoUrl, reloadPhotoUrl } = useAuth();
   const insets = useSafeAreaInsets();
   const [comments, setComments] = useState<CommunityComment[]>([]);
   const [text, setText] = useState('');
@@ -54,23 +56,29 @@ export function CommunityCommentsModal({ postId, postTitle, onClose }: Props) {
       setComments([]);
       return;
     }
+    void reloadPhotoUrl(); // refresh auth context so profilePhotoUrl is current when adding comments
     const unsub = subscribeToCommunityComments(postId, (data) => {
       setComments(data);
       setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
     });
     return () => unsub?.();
-  }, [postId]);
+  }, [postId, reloadPhotoUrl]);
 
   const handleSend = async () => {
     if (!text.trim() || !user || !postId) return;
     setSending(true);
-    const userName = user.displayName || user.email?.split('@')[0] || 'Member';
+    const profile = await getProfile(user.uid);
+    const userName =
+      profile?.displayName || user.displayName || user.email?.split('@')[0] || 'Member';
+    const photoUrl = profile?.photoUrl || profilePhotoUrl || undefined;
+    const designation = profile?.designation || profileDesignation || undefined;
     await addCommunityComment(
       postId,
       user.uid,
       userName,
       text.trim(),
-      profileDesignation ?? undefined
+      designation,
+      photoUrl ?? undefined
     );
     setText('');
     setSending(false);
@@ -112,9 +120,22 @@ export function CommunityCommentsModal({ postId, postTitle, onClose }: Props) {
           renderItem={({ item }) => (
             <View style={styles.commentRow}>
               <View style={styles.commentAvatar}>
-                <Text style={styles.commentAvatarText}>
-                  {(item.userName?.[0] || 'U').toUpperCase()}
-                </Text>
+                {item.userPhotoUrl ? (
+                  <Image
+                    source={{ uri: item.userPhotoUrl }}
+                    style={styles.commentAvatarImg}
+                    contentFit="cover"
+                  />
+                ) : (
+                  <Text style={styles.commentAvatarText}>
+                    {(item.userName || 'U')
+                      .split(' ')
+                      .map((n) => n[0])
+                      .slice(0, 2)
+                      .join('')
+                      .toUpperCase()}
+                  </Text>
+                )}
               </View>
               <View style={styles.bubble}>
                 <View style={styles.bubbleHeader}>
@@ -199,7 +220,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 2,
+    overflow: 'hidden',
   },
+  commentAvatarImg: { width: 36, height: 36, borderRadius: 18 },
   commentAvatarText: { color: '#fff', fontWeight: '700', fontSize: 14 },
   bubble: {
     flex: 1,
